@@ -87,6 +87,20 @@ public class TaskRepository {
           + "WHERE state NOT IN ('DONE','REJECTED','MANUAL')", MAPPER);
     }
 
+    /** 审计轨迹：按时间正序返回该任务的全部状态流转记录 */
+    public List<AuditEntry> auditOf(long taskId) {
+        return jdbc.query(
+            "SELECT from_state,to_state,operator,detail,created_at FROM state_audit_log "
+          + "WHERE task_id=? ORDER BY id", 
+            (rs, i) -> new AuditEntry(
+                    rs.getString("from_state"),
+                    rs.getString("to_state"),
+                    rs.getString("operator"),
+                    rs.getString("detail"),
+                    rs.getTimestamp("created_at").toLocalDateTime()),
+            taskId);
+    }
+
     public void audit(long taskId, String from, String to, String operator, String detail) {
         jdbc.update(
             "INSERT INTO state_audit_log(task_id,from_state,to_state,operator,detail) VALUES(?,?,?,?,?)",

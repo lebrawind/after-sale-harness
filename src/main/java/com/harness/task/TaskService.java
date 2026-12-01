@@ -7,7 +7,10 @@ import com.harness.harness.RiskGate;
 import com.harness.statemachine.TaskState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+
+import java.util.List;
 
 @Service
 public class TaskService {
@@ -21,13 +24,17 @@ public class TaskService {
     private final RiskGate riskGate;
     private final RefundExecutor refundExecutor;
 
+    private final int recoveryMaxTasks;
+
     public TaskService(TaskRepository repo, ApprovalRepository approvals,
-                       AdjudicatorAgent adjudicator, RiskGate riskGate, RefundExecutor refundExecutor) {
+                       AdjudicatorAgent adjudicator, RiskGate riskGate, RefundExecutor refundExecutor,
+                       @Value("${harness.recovery.max-tasks:5}") int recoveryMaxTasks) {
         this.repo = repo;
         this.approvals = approvals;
         this.adjudicator = adjudicator;
         this.riskGate = riskGate;
         this.refundExecutor = refundExecutor;
+        this.recoveryMaxTasks = recoveryMaxTasks;
     }
 
     /** 受理：建单 → Agent 裁决 → 风险门控 → 低风险自动执行 / 高风险挂起 */
@@ -42,21 +49,76 @@ public class TaskService {
         long id = repo.create(t);
 
         transit(id, TaskState.RECEIVED, TaskState.COLLECTING, "SYSTEM", "开始收集信息");
+        runAgentAndRoute(id, new AfterSaleTaskView(orderId, userId, saleType, reason));
+        return id;
+    }
 
-        String raw = adjudicator.judge(new AfterSaleTaskView(orderId, userId, saleType, reason));
+    /**
+     * 启动恢复：扫描非终态任务，按状态分流恢复。
+     * 关键原则——从检查点恢复而不是重做：DECIDING 直接反解已存决策，不重跑模型（省 token、结论不变）。
+     */
+    public String recover() {
+        List<AfterSaleTask> unfinished = repo.findUnfinished();
+        int processed = 0, skipped = 0, failed = 0;
+        for (AfterSaleTask t : unfinished) {
+            if (processed >= recoveryMaxTasks) { skipped++; continue; }
+            try {
+                TaskState state = TaskState.valueOf(t.getState());
+                switch (state) {
+                    case PENDING_APPROVAL -> {
+                        log.info("[恢复] task={} 正在等待人工审批，跳过", t.getId());
+                        skipped++;
+                    }
+                    case EXECUTING -> {
+                        Decision d = parseOrDefault(t);
+                        log.info("[恢复] task={} 执行中断，按幂等键重放执行", t.getId());
+                        execute(t.getId(), d);
+                        processed++;
+                    }
+                    case DECIDING -> {
+                        Decision d = parseOrDefault(t);
+                        log.info("[恢复] task={} 决策已存在（{}），从检查点继续分流", t.getId(), d.action());
+                        String risk = riskGate.evaluate(d, t.getSaleType());
+                        if (risk != null) suspend(t.getId(), d, risk);
+                        else execute(t.getId(), d);
+                        processed++;
+                    }
+                    case RECEIVED, COLLECTING -> {
+                        if (TaskState.RECEIVED.name().equals(t.getState())) {
+                            transit(t.getId(), TaskState.RECEIVED, TaskState.COLLECTING, "RECOVERY", "启动恢复：重新收集");
+                        }
+                        log.info("[恢复] task={} 采集中断，重新执行裁决", t.getId());
+                        processed++;
+                        runAgentAndRoute(t.getId(),
+                                new AfterSaleTaskView(t.getOrderId(), t.getUserId(), t.getSaleType(), t.getReason()));
+                    }
+                    default -> skipped++;
+                }
+            } catch (Exception e) {
+                failed++;
+                log.error("[恢复] task={} 恢复失败，保留现场待下次启动", t.getId(), e);
+            }
+        }
+        String summary = "恢复扫描完成：非终态 " + unfinished.size() + " 个，已恢复 " + processed
+                + "，跳过 " + skipped + "，失败 " + failed;
+        log.info(summary);
+        return summary;
+    }
+
+    /** 收集完成后的公共尾巴：裁决 → 落决策 → 门控 → 挂起/执行（submit 与恢复共用） */
+    private void runAgentAndRoute(long id, AfterSaleTaskView view) {
+        String raw = adjudicator.judge(view);
         Decision decision = Decision.parse(raw);
-
         transit(id, TaskState.COLLECTING, TaskState.DECIDING, "AGENT", "裁决: " + decision.reason());
         repo.updateContext(id, toJson(decision));
         log.info("[task={}] 决策: {}", id, decision);
 
-        // 风险门控：两个触发源任一命中 → 挂起
-        String risk = riskGate.evaluate(decision, saleType);
+        String risk = riskGate.evaluate(decision, view.saleType());
         if (risk != null) {
-            return suspend(id, decision, risk);
+            suspend(id, decision, risk);
+        } else {
+            execute(id, decision);
         }
-        execute(id, decision);
-        return id;
     }
 
     /** 挂起：创建审批单 → 流转 PENDING_APPROVAL → 本次流程到此结束（不等待、不占线程） */
@@ -72,12 +134,8 @@ public class TaskService {
         return id;
     }
 
-    /**
-     * 客服审批：通过 → 恢复执行；驳回 → 终止。
-     * 恢复 = 从数据库重新装载任务和决策（内存里什么都没有）——服务重启过也不影响。
-     */
+    /** 客服审批：通过 → 恢复执行；驳回 → 转人工线下处理 */
     public String decideApproval(long approvalId, boolean approve, String operator) {
-        // 先原子地抢审批权：已被处理过的审批单返回 0，直接拒绝（防两个客服同时点）
         int rows = approvals.decide(approvalId, approve ? "APPROVED" : "REJECTED");
         if (rows == 0) {
             throw new IllegalStateException("审批单 " + approvalId + " 已被处理，status=" + approvals.statusOf(approvalId));
@@ -87,29 +145,22 @@ public class TaskService {
         if (t == null) throw new IllegalStateException("审批单 " + approvalId + " 没有关联任务");
 
         if (!approve) {
-            transit(t.getId(), TaskState.PENDING_APPROVAL, TaskState.REJECTED, operator, "客服驳回");
-            return "已驳回，task=" + t.getId();
+            transit(t.getId(), TaskState.PENDING_APPROVAL, TaskState.MANUAL, operator, "客服驳回，转线下");
+            return "已驳回并转人工，task=" + t.getId();
         }
 
-        // 从库里的决策 JSON 恢复决策对象——这就是 checkpoint 恢复的全部内容
-        Decision d;
-        try {
-            d = MAPPER.readValue(t.getContextJson(), Decision.class);
-        } catch (Exception e) {
-            throw new IllegalStateException("任务 " + t.getId() + " 的决策无法解析，不能执行", e);
-        }
+        Decision d = parseOrDefault(t);
         transit(t.getId(), TaskState.PENDING_APPROVAL, TaskState.EXECUTING, operator, "客服通过");
         execute(t.getId(), d);
         return "已通过并执行，task=" + t.getId();
     }
 
-    /** 执行决策。前置状态可能是 DECIDING（低风险自动）或 EXECUTING（审批恢复后） */
+    /** 执行决策。前置状态可能是 DECIDING（自动/恢复）或 EXECUTING（审批恢复后） */
     private void execute(long id, Decision d) {
         AfterSaleTask t = repo.find(id);
         TaskState current = TaskState.valueOf(t.getState());
 
         if (Decision.ACTION_REJECT.equals(d.action())) {
-            // 拒绝不动资金，直接到终态
             if (current == TaskState.DECIDING) {
                 transit(id, TaskState.DECIDING, TaskState.REJECTED, "SYSTEM", "拒绝售后");
             } else {
@@ -126,6 +177,18 @@ public class TaskService {
     }
 
     public AfterSaleTask find(long id) { return repo.find(id); }
+
+    public List<AuditEntry> auditOf(long id) { return repo.auditOf(id); }
+
+    /** 决策解析兜底：历史坏数据（如早期 DSML 文本）一律视为不可信 → 转人工，绝不自动执行 */
+    private Decision parseOrDefault(AfterSaleTask t) {
+        try {
+            return MAPPER.readValue(t.getContextJson(), Decision.class);
+        } catch (Exception e) {
+            log.warn("[task={}] 历史上下文无法解析为决策，按不可信处理", t.getId());
+            return Decision.untrusted("历史上下文不可解析");
+        }
+    }
 
     /**
      * 状态流转唯一入口。两道防线：

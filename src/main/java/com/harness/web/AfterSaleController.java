@@ -36,4 +36,10 @@ public class AfterSaleController {
                          @RequestParam(defaultValue = "ADMIN") String operator) {
         return service.decideApproval(approvalId, approve, operator);
     }
+
+    /** 审计轨迹：该任务的全部状态流转记录（Agent 决策可解释性） */
+    @GetMapping("/after-sales/{id}/audit")
+    public java.util.List<com.harness.task.AuditEntry> audit(@PathVariable long id) {
+        return service.auditOf(id);
+    }
 }
