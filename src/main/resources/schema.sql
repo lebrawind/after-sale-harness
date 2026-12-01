@@ -6,10 +6,11 @@ CREATE TABLE IF NOT EXISTS after_sale_task (
     reason       TEXT,
     state        VARCHAR(30)  NOT NULL,          -- 当前状态 = checkpoint
     context_json LONGTEXT,                       -- 已收集信息 + 决策结果
+    approval_id  BIGINT NULL,                    -- 关联审批单（M2 挂起后才有）
     created_at   DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at   DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     KEY idx_order (order_id)
-    );
+);
 
 CREATE TABLE IF NOT EXISTS approval (
     id          BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -20,7 +21,7 @@ CREATE TABLE IF NOT EXISTS approval (
     created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
     decided_at  DATETIME NULL,
     KEY idx_task (task_id)
-    );
+);
 
 CREATE TABLE IF NOT EXISTS state_audit_log (
     id         BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -31,4 +32,4 @@ CREATE TABLE IF NOT EXISTS state_audit_log (
     detail     VARCHAR(255),
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     KEY idx_task (task_id)
-    );
+);
