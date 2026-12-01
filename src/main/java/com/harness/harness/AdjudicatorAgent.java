@@ -69,6 +69,7 @@ public class AdjudicatorAgent {
                 .baseUrl(baseUrl)
                 .modelName("deepseek-chat")
                 .temperature(0.0)          // 裁决要可复现
+                .listeners(List.of(new TokenUsageCounter.Listener()))   // token 计量（评测差值法）
                 .build();
         this.tools = new ToolExecutorWithScope().register(orderTools, logisticsTools, policyTools);
         this.toolSpecs = tools.specifications();
