@@ -1,12 +1,16 @@
 package com.harness.web;
 
 import com.harness.task.AfterSaleTask;
+import com.harness.task.ApprovalView;
+import com.harness.task.AuditEntry;
 import com.harness.task.TaskService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 @RestController
 public class AfterSaleController {
@@ -29,6 +33,12 @@ public class AfterSaleController {
         return service.find(id);
     }
 
+    /** 审批列表（管理页拉取）：GET /approvals?status=PENDING */
+    @GetMapping("/approvals")
+    public List<ApprovalView> approvals(@RequestParam(defaultValue = "PENDING") String status) {
+        return service.listApprovals(status);
+    }
+
     /** 客服审批：approve=true 执行，false 驳回 */
     @PostMapping("/approvals/{approvalId}/decide")
     public String decide(@PathVariable long approvalId,
@@ -37,9 +47,9 @@ public class AfterSaleController {
         return service.decideApproval(approvalId, approve, operator);
     }
 
-    /** 审计轨迹：该任务的全部状态流转记录（Agent 决策可解释性） */
+    /** 审计轨迹：该任务的全部状态流转记录 */
     @GetMapping("/after-sales/{id}/audit")
-    public java.util.List<com.harness.task.AuditEntry> audit(@PathVariable long id) {
+    public List<AuditEntry> audit(@PathVariable long id) {
         return service.auditOf(id);
     }
 }

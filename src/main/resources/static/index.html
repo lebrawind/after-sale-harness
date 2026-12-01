@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>售后审批台</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Microsoft YaHei", sans-serif; background: #f5f6f8; color: #26303b; }
+  header { background: #1f2d3d; color: #fff; padding: 14px 24px; font-size: 18px; }
+  header small { color: #93a5b8; font-size: 12px; margin-left: 12px; }
+  .cols { display: flex; gap: 16px; padding: 16px; height: calc(100vh - 52px); }
+  .col { background: #fff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.08); display: flex; flex-direction: column; overflow: hidden; }
+  .col-list { width: 380px; }
+  .col-detail { flex: 1; }
+  .bar { padding: 12px 16px; border-bottom: 1px solid #eef1f4; display: flex; justify-content: space-between; align-items: center; }
+  .bar button { cursor: pointer; border: 1px solid #cfd8e3; background: #fff; border-radius: 6px; padding: 5px 12px; }
+  .bar button:hover { background: #f0f4f9; }
+  .list { overflow-y: auto; padding: 8px; }
+  .item { padding: 10px 12px; border-radius: 6px; cursor: pointer; border: 1px solid transparent; }
+  .item:hover { background: #f2f6fb; }
+  .item.active { background: #e8f1fc; border-color: #9cc3f0; }
+  .item .line1 { display: flex; justify-content: space-between; font-size: 14px; }
+  .item .reason { color: #6b7a8c; font-size: 12px; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tag { font-size: 11px; padding: 1px 8px; border-radius: 10px; }
+  .tag.PENDING { background: #fff3e0; color: #c77700; }
+  .tag.DONE { background: #e6f7ec; color: #1f7a3f; }
+  .tag.other { background: #eef1f4; color: #5b6b7c; }
+  .detail { padding: 16px 20px; overflow-y: auto; }
+  .detail h3 { margin: 4px 0 10px; font-size: 15px; }
+  pre { background: #0f1720; color: #d8e4f0; padding: 12px; border-radius: 8px; font-size: 12.5px; line-height: 1.5; overflow: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #eef1f4; }
+  th { color: #6b7a8c; font-weight: 500; }
+  .actions { margin: 14px 0; display: flex; gap: 10px; }
+  .btn { border: 0; border-radius: 6px; padding: 8px 18px; cursor: pointer; font-size: 14px; }
+  .ok { background: #1f7a3f; color: #fff; }
+  .no { background: #c62828; color: #fff; }
+  .muted { color: #93a5b8; font-size: 13px; padding: 20px; }
+  .err { color: #c62828; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>售后审批台 <small>Agent 建议 → 人工确认（HITL）</small></header>
+<div class="cols">
+  <div class="col col-list">
+    <div class="bar">
+      <span>待审批单</span>
+      <button onclick="loadList()">刷新</button>
+    </div>
+    <div class="list" id="list"><p class="muted">加载中…</p></div>
+  </div>
+  <div class="col col-detail">
+    <div class="bar"><span>任务详情</span><span class="muted" id="cur">未选择</span></div>
+    <div class="detail" id="detail"><p class="muted">点击左侧审批单查看详情</p></div>
+  </div>
+</div>
+
+<script>
+// 同源部署：页面和后端都在 localhost:8080，所以 fetch 路径直接写相对路径即可。
+async function loadList() {
+  const el = document.getElementById('list');
+  try {
+    const res = await fetch('/approvals?status=PENDING');   // GET 默认方法
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const list = await res.json();
+    if (list.length === 0) { el.innerHTML = '<p class="muted">暂无待审批单</p>'; return; }
+    el.innerHTML = list.map(a => `
+      <div class="item" onclick="openDetail(${a.approvalId}, ${a.taskId}, this)">
+        <div class="line1"><b>审批单 #${a.approvalId}</b><span class="tag PENDING">${a.action}</span></div>
+        <div class="line1" style="color:#6b7a8c;font-size:12px;margin-top:4px">
+          <span>${a.orderId} · ${a.saleType}</span><span>${a.createdAt}</span>
+        </div>
+        <div class="reason">${escapeHtml(a.reason || '')}</div>
+      </div>`).join('');
+  } catch (e) {
+    el.innerHTML = '<p class="err">加载失败：' + escapeHtml(e.message) + '</p>';
+  }
+}
+
+async function openDetail(approvalId, taskId, node) {
+  document.querySelectorAll('.item').forEach(n => n.classList.remove('active'));
+  node.classList.add('active');
+  document.getElementById('cur').textContent = 'approval #' + approvalId + ' / task ' + taskId;
+  const detail = document.getElementById('detail');
+  detail.innerHTML = '<p class="muted">加载中…</p>';
+  try {
+    const [taskRes, auditRes] = await Promise.all([
+      fetch('/after-sales/' + taskId),
+      fetch('/after-sales/' + taskId + '/audit')
+    ]);
+    if (!taskRes.ok) throw new Error('任务 HTTP ' + taskRes.status);
+    const task = await taskRes.json();
+    const audit = auditRes.ok ? await auditRes.json() : [];
+
+    let decision = {};
+    try { decision = JSON.parse(task.contextJson); } catch (e) { }
+
+    detail.innerHTML = `
+      <h3>订单 ${escapeHtml(task.orderId)} · ${escapeHtml(task.saleType)}</h3>
+      <div class="muted">状态：<b>${escapeHtml(task.state)}</b> · 用户：${escapeHtml(task.userId)} · 原因：${escapeHtml(task.reason || '')}</div>
+      <h3 style="margin-top:16px">Agent 决策</h3>
+      <pre>${escapeHtml(JSON.stringify(decision, null, 2))}</pre>
+      <div class="actions">
+        <button class="btn ok" onclick="decide(${approvalId}, true)">通过（执行建议）</button>
+        <button class="btn no" onclick="decide(${approvalId}, false)">驳回（转人工线下）</button>
+      </div>
+      <h3>状态轨迹（审计）</h3>
+      <table><thead><tr><th>时间</th><th>流转</th><th>操作者</th><th>说明</th></tr></thead><tbody>
+      ${audit.map(x => `<tr><td>${x.createdAt}</td><td>${x.fromState} → ${x.toState}</td><td>${x.operator}</td><td>${escapeHtml(x.detail || '')}</td></tr>`).join('')}
+      </tbody></table>`;
+  } catch (e) {
+    detail.innerHTML = '<p class="err">加载失败：' + escapeHtml(e.message) + '</p>';
+  }
+}
+
+async function decide(approvalId, approve) {
+  try {
+    // POST + query 参数：?approve=true/false
+    const res = await fetch('/approvals/' + approvalId + '/decide?approve=' + approve, { method: 'POST' });
+    // fetch 不会因 4xx/5xx 抛异常，必须自己判断
+    const text = await res.text();
+    if (!res.ok) { alert('操作失败（HTTP ' + res.status + '）：' + text); return; }
+    alert('操作成功：' + text);
+    loadList();
+    document.getElementById('detail').innerHTML = '<p class="muted">点击左侧审批单查看详情</p>';
+    document.getElementById('cur').textContent = '未选择';
+  } catch (e) {
+    alert('网络错误：' + e.message);
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+loadList();
+</script>
+</body>
+</html>

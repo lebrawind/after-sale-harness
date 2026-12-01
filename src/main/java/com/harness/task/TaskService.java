@@ -180,6 +180,9 @@ public class TaskService {
 
     public List<AuditEntry> auditOf(long id) { return repo.auditOf(id); }
 
+    /** 审批列表（管理页用） */
+    public List<ApprovalView> listApprovals(String status) { return approvals.listByStatus(status); }
+
     /** 决策解析兜底：历史坏数据（如早期 DSML 文本）一律视为不可信 → 转人工，绝不自动执行 */
     private Decision parseOrDefault(AfterSaleTask t) {
         try {

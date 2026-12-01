@@ -1,5 +1,6 @@
 package com.harness.web;
 
+import com.harness.statemachine.IllegalTransitionException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -36,5 +37,15 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(IllegalStateException.class)
     public ResponseEntity<String> conflict(IllegalStateException e) {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(e.getMessage());
+    }
+
+    /**
+     * 状态机拒绝流转：500（这是代码/部署缺陷，不是调用方错误），但要带明文便于定位——
+     * 典型的触发场景：业务语义改了、流转表没同步改（本项目真实发生过一次）。
+     */
+    @ExceptionHandler(IllegalTransitionException.class)
+    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+    public String illegalTransition(IllegalTransitionException e) {
+        return "状态机拒绝流转：" + e.getMessage();
     }
 }

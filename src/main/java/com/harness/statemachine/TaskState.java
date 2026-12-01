@@ -13,7 +13,7 @@ public enum TaskState {
             RECEIVED,         EnumSet.of(COLLECTING),
             COLLECTING,       EnumSet.of(DECIDING, MANUAL),
             DECIDING,         EnumSet.of(PENDING_APPROVAL, EXECUTING, REJECTED),
-            PENDING_APPROVAL, EnumSet.of(EXECUTING, REJECTED),
+            PENDING_APPROVAL, EnumSet.of(EXECUTING, REJECTED, MANUAL),   // MANUAL: 客服驳回建议 → 转线下人工
             EXECUTING,        EnumSet.of(DONE, MANUAL),
             DONE,             EnumSet.noneOf(TaskState.class),   // 终态：不可流转
             REJECTED,         EnumSet.noneOf(TaskState.class),

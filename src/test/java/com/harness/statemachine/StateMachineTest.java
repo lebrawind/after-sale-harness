@@ -39,6 +39,7 @@ public class StateMachineTest {
             TaskState.check(TaskState.COLLECTING, TaskState.MANUAL);
             TaskState.check(TaskState.DECIDING, TaskState.REJECTED);
             TaskState.check(TaskState.EXECUTING, TaskState.MANUAL);
+            TaskState.check(TaskState.PENDING_APPROVAL, TaskState.MANUAL);   // 客服驳回建议 → 线下
         });
     }
 }
