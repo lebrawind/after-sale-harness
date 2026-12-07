@@ -28,7 +28,8 @@ import java.util.List;
  *
  * 成本治理（M6）：
  * - 工具返回截断 MAX_TOOL_RESULT：原始 JSON 进对话历史后每轮都要重算 input token，必须控长度
- * - 旧观测折叠 FOLD_AFTER：超过 N 轮后把早期工具结果替换为一行摘要——已消费的信息不再占上下文
+ * - 旧观测折叠 FOLD_AFTER：超过 N 轮后把"最近一轮之前"的工具结果替换为一行标记——已消费的信息不再占上下文
+ *   （最近一轮的观测必须保留：它是下一轮决策的唯一依据）
  * - 单任务 token 预算 TOKEN_BUDGET：超预算注入收敛指令强制输出或转人工
  * - 模型 timeout + maxTokens + 超时重试：消灭长尾，防输出失控
  */
@@ -50,7 +51,7 @@ public class AdjudicatorAgent {
     /** 本轮裁决的治理观测（评测读取，解释"为什么花了这么多/这么少"） */
     public record RunStats(long tokens, int toolCalls, int toolErrors, int blockedByBudget,
                            int blockedByRepeat, int blockedByStreak, int foldedResults,
-                           boolean budgetExceeded, int modelRetries) {}
+                           boolean budgetExceeded, int modelRetries, int modelCalls) {}
 
     /** 最近一次裁决的治理观测：judge() 内部写入，评测在同线程 submit() 后读取。
      *  不持久化——它是"过程指标"，不是任务状态；要查历史走审计日志。 */
@@ -114,7 +115,7 @@ public class AdjudicatorAgent {
         ToolScopeInjector.set(new com.harness.tool.ToolScope(task.orderId(), task.userId()));
         try {
             ToolGuard guard = new ToolGuard(MAX_STEPS);
-            int folded = 0, modelRetries = 0;
+            int folded = 0, modelRetries = 0, modelCalls = 0;
             boolean budgetExceeded = false;
             long tokensAtStart = TokenUsageCounter.total();
 
@@ -134,12 +135,13 @@ public class AdjudicatorAgent {
                 // 不传，模型根本不知道有哪些工具，会用纯文本模仿工具调用
                 ChatOutcome outcome = chatWithRetry(messages);
                 modelRetries += outcome.retries;
+                modelCalls++;
                 AiMessage ai = outcome.response.aiMessage();
                 messages.add(ai);
 
                 // 没有工具请求 = Agent 认为信息够了，输出即最终决策
                 if (!ai.hasToolExecutionRequests()) {
-                    RunStats s = stats(guard, tokensAtStart, folded, budgetExceeded, modelRetries);
+                    RunStats s = stats(guard, tokensAtStart, folded, budgetExceeded, modelRetries, modelCalls);
                     LAST_STATS.set(s);
                     return new Outcome(ai.text(), s);
                 }
@@ -163,7 +165,7 @@ public class AdjudicatorAgent {
                 if (turn + 1 >= FOLD_AFTER) folded += foldOldToolResults(messages);
             }
             // 超出硬上限：不崩溃，转人工
-            RunStats s = stats(guard, tokensAtStart, folded, budgetExceeded, modelRetries);
+            RunStats s = stats(guard, tokensAtStart, folded, budgetExceeded, modelRetries, modelCalls);
             LAST_STATS.set(s);
             return new Outcome(needHumanFallback("超出最大交互轮次"), s);
         } finally {
@@ -192,10 +194,16 @@ public class AdjudicatorAgent {
         }
     }
 
-    /** 把超过 FOLD_AFTER 轮之前所有 ToolExecutionResultMessage 的内容压成一行摘要，返回折叠条数 */
+    /**
+     * 把"最近一轮之前"的工具结果压成一行标记，返回折叠条数。
+     * 末尾这一组（刚执行完、模型还没看过的观测）必须保留——它是下一轮决策的唯一依据；
+     * 调用点保证：调用时消息列表正好以本轮工具结果结尾。
+     */
     static int foldOldToolResults(List<ChatMessage> messages) {
+        int end = messages.size();
+        while (end > 0 && messages.get(end - 1) instanceof ToolExecutionResultMessage) end--;
         int folded = 0;
-        for (int i = 0; i < messages.size(); i++) {
+        for (int i = 0; i < end; i++) {
             ChatMessage m = messages.get(i);
             if (m instanceof ToolExecutionResultMessage t) {
                 String text = t.text();
@@ -214,9 +222,11 @@ public class AdjudicatorAgent {
         return s.length() <= MAX_TOOL_RESULT ? s : s.substring(0, MAX_TOOL_RESULT) + "…[已截断，原长 " + s.length() + "]";
     }
 
-    private RunStats stats(ToolGuard g, long tokensAtStart, int folded, boolean budgetExceeded, int modelRetries) {
+    private RunStats stats(ToolGuard g, long tokensAtStart, int folded, boolean budgetExceeded, int modelRetries,
+                           int modelCalls) {
         return new RunStats(TokenUsageCounter.total() - tokensAtStart, g.usedSteps(), g.toolErrors(),
-                g.blockedByBudget(), g.blockedByRepeat(), g.blockedByStreak(), folded, budgetExceeded, modelRetries);
+                g.blockedByBudget(), g.blockedByRepeat(), g.blockedByStreak(), folded, budgetExceeded, modelRetries,
+                modelCalls);
     }
 
     private String needHumanFallback(String reason) {

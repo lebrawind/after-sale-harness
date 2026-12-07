@@ -3,7 +3,15 @@ package com.harness.harness;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.data.message.UserMessage;
 import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -13,6 +21,8 @@ import static org.junit.jupiter.api.Assertions.*;
  *
  * 同时锁定一个框架行为：DefaultToolExecutor 会吞掉工具方法抛出的异常，
  * 把 e.getMessage() 当正常返回值——这就是为什么本项目约定工具方法不抛异常、错误用前缀字符串。
+ *
+ * 另外覆盖上下文治理的两个纯函数：工具返回截断、旧观测折叠（最近一轮的观测必须保留）。
  */
 public class ToolGovernanceTest {
 
@@ -124,5 +134,58 @@ public class ToolGovernanceTest {
         assertTrue(t.contains("已截断"));
         assertEquals("short", AdjudicatorAgent.truncate("short"));
         assertEquals("", AdjudicatorAgent.truncate(null));
+    }
+
+    // ---- 旧观测折叠：只折"最近一轮之前"的结果，最新观测必须保留 ----
+
+    private static ChatMessage call(String id) {
+        return AiMessage.from(ToolExecutionRequest.builder().id(id).name("probe").arguments("{}").build());
+    }
+
+    private static ToolExecutionResultMessage result(String id, String text) {
+        return ToolExecutionResultMessage.from("probe", id, text);
+    }
+
+    private static String textOf(ChatMessage m) {
+        return ((ToolExecutionResultMessage) m).text();
+    }
+
+    @Test
+    public void foldOldResults_singleTurn_foldsNothing() {
+        // 只有一轮工具结果：全是最新观测，一条也不能折（回归：旧实现会把它们全部折掉）
+        List<ChatMessage> messages = new ArrayList<>(List.<ChatMessage>of(
+                SystemMessage.from("系统"), UserMessage.from("任务"),
+                call("c1"), result("c1", "{\"amount\":299}")));
+        assertEquals(0, AdjudicatorAgent.foldOldToolResults(messages));
+        assertEquals("{\"amount\":299}", textOf(messages.get(3)));
+    }
+
+    @Test
+    public void foldOldResults_keepsLatestTurn() {
+        // 两轮工具结果：第 1 轮被折成标记，第 2 轮（模型还没看过的观测）原样保留
+        List<ChatMessage> messages = new ArrayList<>(List.<ChatMessage>of(
+                SystemMessage.from("系统"), UserMessage.from("任务"),
+                call("c1"), result("c1", "{\"amount\":299}"),
+                call("c2"), result("c2", "{\"status\":\"SIGNED\"}")));
+        assertEquals(1, AdjudicatorAgent.foldOldToolResults(messages));
+        assertTrue(textOf(messages.get(3)).startsWith("[已折叠]"));
+        assertEquals("{\"status\":\"SIGNED\"}", textOf(messages.get(5)));
+    }
+
+    @Test
+    public void foldOldResults_isIdempotent() {
+        List<ChatMessage> messages = new ArrayList<>(List.<ChatMessage>of(
+                SystemMessage.from("系统"), UserMessage.from("任务"),
+                call("c1"), result("c1", "{\"amount\":299}"),
+                call("c2"), result("c2", "{\"status\":\"SIGNED\"}")));
+        assertEquals(1, AdjudicatorAgent.foldOldToolResults(messages));
+        assertEquals(0, AdjudicatorAgent.foldOldToolResults(messages), "已折叠的不重复计数");
+    }
+
+    @Test
+    public void foldOldResults_withoutToolResults_isNoop() {
+        List<ChatMessage> messages = new ArrayList<>(List.<ChatMessage>of(
+                SystemMessage.from("系统"), UserMessage.from("任务")));
+        assertEquals(0, AdjudicatorAgent.foldOldToolResults(messages));
     }
 }
