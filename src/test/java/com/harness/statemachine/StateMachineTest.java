@@ -42,4 +42,22 @@ public class StateMachineTest {
             TaskState.check(TaskState.PENDING_APPROVAL, TaskState.MANUAL);   // 客服驳回建议 → 线下
         });
     }
+
+    @Test
+    void 终态与自反穷举() {
+        // 12/7 补：取代“挑代表”的写法——三个终态对全部 8 个状态的一切流转都必须被拒绝
+        for (TaskState terminal : new TaskState[]{TaskState.DONE, TaskState.REJECTED, TaskState.MANUAL}) {
+            for (TaskState to : TaskState.values()) {
+                assertThrows(IllegalTransitionException.class,
+                        () -> TaskState.check(terminal, to),
+                        "终态 " + terminal + " -> " + to + " 应被拒绝");
+            }
+        }
+        // 非终态的“原地踏步”同样非法：ALLOWED 里没有任何状态把自身列为合法去向
+        for (TaskState s : TaskState.values()) {
+            if (s == TaskState.DONE || s == TaskState.REJECTED || s == TaskState.MANUAL) continue;
+            assertThrows(IllegalTransitionException.class,
+                    () -> TaskState.check(s, s), s + " -> 自身应被拒绝");
+        }
+    }
 }

@@ -102,7 +102,7 @@ curl -X POST "http://localhost:8080/approvals/1/decide?approve=true"
 curl "http://localhost:8080/after-sales/1/audit"
 # 评测
 curl -X POST "http://localhost:8080/eval/run?rounds=1"
-# 单测 17 条（状态机 4 + 工具治理 13，其中折叠 4 条）
+# 单测 18 条（状态机 5 + 工具治理 13，其中折叠 4 条）
 mvn test
 ```
 
