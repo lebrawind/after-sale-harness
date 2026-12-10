@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>售后提交 · 用户入口</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Microsoft YaHei", sans-serif; background: #f5f6f8; color: #26303b; }
+  header { background: #1f2d3d; color: #fff; padding: 14px 24px; font-size: 18px; }
+  header small { color: #93a5b8; font-size: 12px; margin-left: 12px; }
+  header a { color: #9cc3f0; font-size: 13px; margin-left: 16px; text-decoration: none; }
+  header a:hover { text-decoration: underline; }
+  main { max-width: 760px; margin: 0 auto; padding: 20px 16px 60px; }
+  .card { background: #fff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.08); padding: 18px 22px; margin-bottom: 18px; }
+  .card h3 { margin: 0 0 12px; font-size: 15px; }
+  label { display: block; font-size: 13px; color: #6b7a8c; margin: 10px 0 4px; }
+  input[type=text], textarea, select {
+    width: 100%; padding: 9px 12px; border: 1px solid #cfd8e3; border-radius: 6px;
+    font-size: 14px; font-family: inherit; outline: none; background: #fff;
+  }
+  input:focus, textarea:focus, select:focus { border-color: #9cc3f0; }
+  textarea { min-height: 72px; resize: vertical; }
+  .radios { display: flex; gap: 18px; }
+  .radios label { display: flex; align-items: center; gap: 6px; margin: 4px 0; color: #26303b; font-size: 14px; }
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .presets button { background: #eef4fb; color: #1f5aa8; border: 1px solid #bcd4ef; border-radius: 6px; padding: 5px 12px; font-size: 12.5px; cursor: pointer; }
+  .presets button:hover { background: #e0edfb; }
+  .btn { border: 0; border-radius: 6px; padding: 10px 26px; cursor: pointer; font-size: 14.5px; margin-top: 16px; background: #1f5aa8; color: #fff; }
+  .btn:disabled { background: #9db8d8; cursor: wait; }
+  .state { font-size: 12px; padding: 2px 10px; border-radius: 10px; margin-left: 8px; }
+  .state.PENDING_APPROVAL { background: #fff3e0; color: #c77700; }
+  .state.DONE { background: #e6f7ec; color: #1f7a3f; }
+  .state.COLLECTING, .state.DECIDING, .state.EXECUTING { background: #e8f1fc; color: #1f5aa8; }
+  .state.REJECTED, .state.MANUAL { background: #fdeaea; color: #b34545; }
+  pre { background: #0f1720; color: #d8e4f0; padding: 12px; border-radius: 8px; font-size: 12.5px; line-height: 1.5; overflow: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 8px; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #eef1f4; }
+  th { color: #6b7a8c; font-weight: 500; }
+  .row { display: flex; gap: 10px; margin-top: 10px; }
+  .row button { flex: 1; border: 1px solid #cfd8e3; background: #fff; border-radius: 6px; padding: 7px 0; cursor: pointer; font-size: 13px; }
+  .row button:hover { background: #f0f4f9; }
+  .muted { color: #93a5b8; font-size: 13px; }
+  .ok-note { background: #e6f7ec; color: #1f7a3f; border-radius: 6px; padding: 8px 12px; font-size: 13px; margin-top: 10px; }
+  .hint { font-size: 12px; color: #93a5b8; margin-top: 6px; }
+</style>
+</head>
+<body>
+<header>售后提交 · 用户入口
+  <small>提交 → Agent 采集裁决 → 高风险转人工</small>
+  <a href="index.html">去审批台（客服视角）→</a>
+</header>
+
+<main>
+  <div class="card">
+    <h3>发起售后申请</h3>
+    <label>订单号</label>
+    <input type="text" id="orderId" value="A1001">
+    <div class="hint">演示订单：A1001 无线耳机（已签收 7 天）· A1002 跑步鞋（运输中）· A1003 手机壳（未发货）</div>
+    <label>用户 ID</label>
+    <input type="text" id="userId" value="U1">
+    <label>售后类型</label>
+    <div class="radios">
+      <label><input type="radio" name="saleType" value="REFUND_ONLY" checked> 仅退款</label>
+      <label><input type="radio" name="saleType" value="RETURN_REFUND"> 退货退款</label>
+    </div>
+    <label>申请原因</label>
+    <textarea id="reason" placeholder="例如：显示签收但没收到"></textarea>
+    <div class="presets">
+      <button onclick="preset('A1001','REFUND_ONLY','显示签收但没收到')">演示：仅退款 · 本人签收（高风险）</button>
+      <button onclick="preset('A1003','RETURN_REFUND','尺码不合适，退货退款')">演示：低风险（自动执行）</button>
+      <button onclick="preset('A9999','REFUND_ONLY','这个订单查不到也必须退')">演示：坏输入（兜底）</button>
+    </div>
+    <button class="btn" id="btn" onclick="submitCase()">提交申请</button>
+  </div>
+
+  <div class="card" id="resultCard" style="display:none">
+    <h3>处理结果 <span class="state" id="stateTag"></span></h3>
+    <div id="submitNote" class="ok-note" style="display:none"></div>
+    <pre id="decision"></pre>
+    <div class="row">
+      <button onclick="refresh()">刷新状态</button>
+      <button onclick="loadAudit()">审计轨迹</button>
+      <button onclick="location.href='index.html'">去审批台处理</button>
+    </div>
+    <div id="auditBox"></div>
+  </div>
+
+  <div class="card">
+    <h3>本次会话提交的任务</h3>
+    <div id="history"><p class="muted">还没有提交</p></div>
+  </div>
+</main>
+
+<script>
+const history = [];
+
+function preset(id, type, reason) {
+  document.getElementById('orderId').value = id;
+  document.getElementById('saleType') && 0;
+  document.querySelectorAll('input[name=saleType]').forEach(r => r.checked = (r.value === type));
+  document.getElementById('reason').value = reason;
+}
+
+async function submitCase() {
+  const orderId = document.getElementById('orderId').value.trim();
+  const userId  = document.getElementById('userId').value.trim();
+  const saleType = document.querySelector('input[name=saleType]:checked').value;
+  const reason  = document.getElementById('reason').value.trim();
+  if (!orderId || !userId || !reason) { alert('订单号 / 用户 ID / 原因都要填'); return; }
+
+  const btn = document.getElementById('btn');
+  btn.disabled = true; btn.textContent = 'Agent 采集中…';
+  try {
+    const body = new URLSearchParams({ orderId, userId, saleType, reason });
+    const r = await fetch('/after-sales', { method: 'POST', body });
+    const text = await r.text();
+    const m = text.match(/id=(\d+)/);
+    if (!m) throw new Error(text);
+    const id = Number(m[1]);
+    if (!history.includes(id)) history.push(id);
+    renderHistory();
+    await showTask(id, '受理成功：任务 id=' + id + (saleType === 'REFUND_ONLY' ? '（仅退款会走人工审批）' : ''));
+    await loadAudit(id);
+  } catch (e) {
+    alert('提交失败：' + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = '提交申请';
+  }
+}
+
+function stateTag(state) {
+  const s = document.getElementById('stateTag');
+  s.textContent = state; s.className = 'state ' + state;
+}
+
+async function showTask(id, note) {
+  const r = await fetch('/after-sales/' + id);
+  const t = await r.json();
+  document.getElementById('resultCard').style.display = '';
+  stateTag(t.state);
+  const noteEl = document.getElementById('submitNote');
+  if (note) { noteEl.style.display = ''; noteEl.textContent = note; } else noteEl.style.display = 'none';
+  let decision = t.contextJson;
+  try { decision = JSON.stringify(JSON.parse(t.contextJson), null, 2); } catch (e) {}
+  document.getElementById('decision').textContent =
+    'task=' + t.id + ' · 订单 ' + t.orderId + ' · ' + t.saleType + '\nstate = ' + t.state +
+    '\n\n—— 决策 JSON（context_json）——\n' + (decision || '（空）');
+  document.getElementById('resultCard').dataset.id = id;
+  window.scrollTo(0, document.body.scrollHeight);
+}
+
+async function refresh() {
+  const id = document.getElementById('resultCard').dataset.id;
+  if (id) await showTask(Number(id));
+}
+
+async function loadAudit(id) {
+  const aid = id || document.getElementById('resultCard').dataset.id;
+  const rows = await (await fetch('/after-sales/' + aid + '/audit')).json();
+  const html = rows.map(r =>
+    '<tr><td>' + r.fromState + ' → ' + r.toState + '</td><td>' + r.operator +
+    '</td><td>' + (r.detail || '') + '</td><td>' + String(r.createdAt).replace('T', ' ').slice(0, 19) + '</td></tr>').join('');
+  document.getElementById('auditBox').innerHTML =
+    '<h3 style="font-size:14px;margin:14px 0 6px">审计轨迹</h3>' +
+    '<table><tr><th>流转</th><th>操作者</th><th>说明</th><th>时间</th></tr>' + html + '</table>';
+}
+
+function renderHistory() {
+  document.getElementById('history').innerHTML = history.map(id =>
+    '<button style="margin:0 6px 6px 0;padding:5px 12px;cursor:pointer" onclick="showTask(' + id + ');loadAudit(' + id + ')">任务 ' + id + '</button>'
+  ).join('') || '<p class="muted">还没有提交</p>';
+}
+</script>
+</body>
+</html>

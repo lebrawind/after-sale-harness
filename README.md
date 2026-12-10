@@ -94,6 +94,8 @@ mvn spring-boot:run
 curl -X POST "http://localhost:8080/after-sales?orderId=A1001&userId=U1&saleType=REFUND_ONLY&reason=显示签收但没收到"
 # 查看任务（含 Agent 决策 JSON）
 curl "http://localhost:8080/after-sales/1"
+# 用户提交页（浏览器表单提交 → 自动展示决策 JSON 与审计轨迹）
+open http://localhost:8080/submit.html
 # 客服审批台（待审批列表 / 决策 / 审计轨迹 / 通过驳回）
 open http://localhost:8080/
 # 审批接口
@@ -124,7 +126,7 @@ src/main/java/com/harness/
 ├── tool/            # 三个确定性查询工具（ThreadLocal 作用域）
 ├── recovery/        # 启动恢复（守护线程，按状态分流，限流）
 ├── eval/            # 20 案例评测（资金安全契约判定）
-└── web/             # 控制器 + 全局异常（400/409）+ 静态审批台
+└── web/             # 控制器 + 全局异常（400/409）+ 静态审批台与用户提交页
 ```
 
 ## 已知边界与演进方向
